@@ -61,6 +61,8 @@ set(DMOD_DIF_IMPLS          )
 dmod_add_library(${DMOD_MODULE_NAME} ${DMOD_MODULE_VERSION}
     src/dmesphosted.c
     src/bus.c
+    src/bus_spi.c
+    src/bus_sdio.c
     src/rpc.c
     src/wifi.c
     src/queue.c
@@ -75,9 +77,9 @@ dmod_add_library(${DMOD_MODULE_NAME} ${DMOD_MODULE_VERSION}
 # dmini:   .ini configuration.
 # dmnetif: the interface registers itself (dmnetif_register()); dmroute:
 #          the headers dmnetif's include.
-# dmspi, dmgpio: headers only - the bus and the pins are reached through
-#          their nodes (Dmod_FileOpen/Dmod_Ioctl), with their ioctl numbers
-#          and types.
+# dmspi, dmgpio, dmsdio: headers only - the bus, the pins and the SDIO card
+#          are reached through their nodes (Dmod_FileOpen/Dmod_Ioctl), with
+#          their ioctl numbers and types.
 # dmhaman: the pins' dmgpio interrupt handlers are dispatched by name.
 # dmosi:   threads, locks, semaphores, sleep and tick count.
 dmod_link_modules(${DMOD_MODULE_NAME}
@@ -87,6 +89,7 @@ dmod_link_modules(${DMOD_MODULE_NAME}
     dmroute
     dmspi
     dmgpio
+    dmsdio
     dmhaman
     dmosi
 )

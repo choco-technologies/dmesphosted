@@ -17,6 +17,7 @@
 #define FRIEND_ROLE_HANDSHAKE       "handshake"     /* dmgpio input: the co-processor is ready */
 #define FRIEND_ROLE_DATA_READY      "data_ready"    /* dmgpio input: ... and has something */
 #define FRIEND_ROLE_RESET           "reset"         /* dmgpio output: LOW >= 2 ms restarts it */
+#define FRIEND_ROLE_SDIO            "sdio"          /* dmsdio (card=io): the card node of the co-processor (bus=sdio) */
 
 typedef enum
 {
@@ -24,8 +25,25 @@ typedef enum
     FRIEND_HANDSHAKE,
     FRIEND_DATA_READY,
     FRIEND_RESET,
+    FRIEND_SDIO,
     FRIEND_COUNT
 } friend_t;
+
+/* How the co-processor is reached (bus= of the configuration) */
+typedef enum
+{
+    TRANSPORT_SPI = 0,              /* dmspi + the Handshake / Data Ready / Reset pins (bus_spi.c) */
+    TRANSPORT_SDIO,                 /* an SDIO card of dmsdio (bus_sdio.c) */
+} transport_t;
+
+/* An SDIO co-processor's frames: its buffers are 1536 bytes (ESP_RX_BUFFER_SIZE), header included */
+#define SDIO_BUFFER_SIZE            1536u
+#define SDIO_MAX_PAYLOAD            (SDIO_BUFFER_SIZE - FRAME_HEADER_SIZE)
+/* What the host takes from it at a time: it streams its frames one after another */
+#define SDIO_RX_BUFFER_SIZE         (4u * SDIO_BUFFER_SIZE)
+
+/* Waited before trying again a co-processor that does not speak our RPC */
+#define BUS_INCOMPATIBLE_MS         30000u
 
 /* The longest RPC message (a scan's records: well under it) */
 #define RPC_MAX_MESSAGE             4096u
@@ -76,6 +94,8 @@ struct dmdrvi_context
     uint32_t                magic;
 
     /* Configuration */
+    transport_t             transport;
+    size_t                  max_payload;        /* Of a frame on this transport (FRAME_MAX_PAYLOAD, SDIO_MAX_PAYLOAD) */
     char                   *iface_name;         /* dmnetif's name of the interface */
     char                   *handshake_irq;      /* dmhaman names of the pins' interrupts (NULL: polled) */
     char                   *data_ready_irq;
@@ -83,6 +103,7 @@ struct dmdrvi_context
     int                     priority;           /* Of the threads */
     int32_t                 tx_power;           /* Quarter dBm (esp_wifi_set_max_tx_power), 0: its own */
     uint32_t                power_save;         /* RPC_WIFI_PS_*: esp_wifi_set_ps() */
+    bool                    legacy_mac_rpc;     /* Its firmware has Req_GetMACAddress only (no Req_IfaceMacAddrSetGet) */
 
     dmosi_mutex_t           lock;               /* What follows, unless said otherwise */
 
@@ -131,6 +152,13 @@ struct dmdrvi_context
     uint32_t                started_at;         /* Tick of the restart */
     uint32_t                last_transfer_at;
 
+    /* The SDIO transport (bus_sdio.c) - the bus thread's alone */
+    uint32_t                sdio_rx_count;      /* Bytes taken from the co-processor (mod SDIO_RX_BYTE_MAX) */
+    uint32_t                sdio_tx_count;      /* Its buffers used by the host (mod SDIO_TX_BUFFER_MAX) */
+    uint32_t                sdio_credits;       /* Its free buffers, as last read and since used */
+    uint8_t                *sdio_rx_buf;        /* SDIO_RX_BUFFER_SIZE: what it streams, frame after frame */
+    bool                    sdio_power_cycle;   /* The next bring-up restarts the card (dmsdio_ioctl_cmd_card_reset) */
+
     slotq_t                 tx_control;         /* PRIV and SERIAL frames */
     slotq_t                 tx_data;            /* 802.3 frames to send */
     slotq_t                 rx_data;            /* 802.3 frames received */
@@ -175,9 +203,22 @@ static inline bool wait_signal(dmosi_semaphore_t sem, volatile bool *pending, in
     return got;
 }
 
-/* ---- bus.c: the SPI transport, its thread ---- */
+/* ---- bus.c: what the transports share, the bus thread ---- */
 
 void bus_thread(void *arg);
+void bus_set_state(dmdrvi_context_t context, bus_state_t state);
+void bus_count(dmdrvi_context_t context, uint32_t *counter);
+/* A restart begins: the queues dropped, the co-processor's capabilities forgotten, started_at */
+void bus_restart_begin(dmdrvi_context_t context);
+/* A received frame (frame_decode()'s result); true when it was one. *retry_ms: the co-processor cannot be used for so long */
+bool bus_handle_frame(dmdrvi_context_t context, bus_state_t state, frame_result_t r, const frame_t *frame, uint32_t *retry_ms);
+/* The next frame to send into tx_buf (its bytes into *used); false: an empty one */
+bool bus_next_frame(dmdrvi_context_t context, bus_state_t state, size_t *used);
+
+/* ---- bus_spi.c, bus_sdio.c: the transports (the bus thread) ---- */
+
+void spi_bus_run(dmdrvi_context_t context);
+void sdio_bus_run(dmdrvi_context_t context);
 /* Wakes the bus thread (an interrupt, a frame queued) */
 void bus_wake(dmdrvi_context_t context);
 /* Queues an RPC message (wrapped) on FRAME_IF_SERIAL, in fragments */

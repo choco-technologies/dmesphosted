@@ -5,7 +5,9 @@
 | File | What |
 |------|------|
 | `src/dmesphosted.c` | The dmdrvi driver: configuration, the node, `read`/`write`/`ioctl`, friends, dmnetif |
-| `src/bus.c` | The SPI transport and its thread - the bus's only user |
+| `src/bus.c` | What the transports share: the frames' meaning, the next frame to send, the bus thread |
+| `src/bus_spi.c` | The SPI transport (`bus=spi`) |
+| `src/bus_sdio.c` | The SDIO transport (`bus=sdio`) |
 | `src/frame.c` | The frame header (encode / decode / checksum) |
 | `src/priv.c` | The bring-up: the co-processor's init event, the host's answer |
 | `src/rpc.c` | RPC calls: one at a time, waiting for their response |
@@ -37,6 +39,35 @@ the levels anyway every 100 ms. Without a Data Ready pin it polls every
 
 Frames to send are queued: PRIV and SERIAL (RPC) first, then 802.3 frames
 (when connected, and not throttled by the co-processor).
+
+## The SDIO bus
+
+With `bus=sdio` the co-processor is an SDIO card of dmsdio (`card=io`); its
+card node is the driver's friend in the role `sdio`, reached through dmsdio's
+io ioctls. ESP-Hosted's SDIO slave has the registers of its SLC host on
+function 1 (the layout of ESP-Hosted's `eh_host_port_sdio_reg.h`):
+
+| Address | Register | |
+|---------|----------|---|
+| `0x044` | TOKEN_RDATA | bits 27:16: its free receive buffers, a rolling count |
+| `0x050` | INT_RAW | its interrupts: bit 23 a new packet, 7 / 6 throttle on / off |
+| `0x060` | PACKET_LEN | bits 19:0: the bytes it has sent so far, a rolling count |
+| `0x08C` | SCRATCH_7 | the host's interrupts to it: bit 0 OPEN_DATA_PATH |
+| `0x0D4` | INT_CLR | its interrupts cleared |
+
+The data goes by CMD53 on function 1 and always ends at `0x1F800`: n bytes
+start at `0x1F800 - n`. What the co-processor sends is a stream - one read
+may hold several frames one after another; one frame the host sends takes
+one of its 1536-byte buffers (so the payload of a frame is at most 1524
+bytes). The bring-up: function 1 enabled with 512-byte blocks and its
+interrupt, OPEN_DATA_PATH, then its init event (below). The SDIO
+co-processor sends no checksums until its capabilities say it checks them
+(ESP-Hosted's SDIO host starts without them too), and throttles by its
+interrupts, not by the frame header. The thread waits for the card's
+interrupt (DAT1) in 10 ms slices - a frame queued to send waits at most one
+- and looks at the registers anyway every 200 ms. A stall, a failed transfer
+or no init event in 5 s restarts the co-processor: dmsdio power-cycles the
+card (`dmsdio_ioctl_cmd_card_reset`).
 
 ## A frame
 

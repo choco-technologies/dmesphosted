@@ -3,7 +3,9 @@
 Wi-Fi for a [DMOD](https://github.com/choco-technologies/dmod) system, on an
 Espressif chip used as a network card: the chip runs Espressif's
 [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu) co-processor
-firmware, the host talks to it over SPI. The chip passes 802.3 frames and
+firmware, the host talks to it over SPI or SDIO (`bus=sdio`: an SDIO card of
+[dmsdio](https://github.com/choco-technologies/dmsdio), e.g. the ESP32-C6 of the
+Waveshare ESP32-P4 boards). The chip passes 802.3 frames and
 takes RPC calls (scan, connect) - the TCP/IP stack stays the host's own
 (dmnetif, dmip, dmdhcp, dmdns, ...): `wlan0` is an interface like `eth0`.
 
