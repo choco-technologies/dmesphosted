@@ -248,6 +248,7 @@ static void fill_ps_min(pb_writer_t *w)    { pb_put_uint(w, 1, RPC_WIFI_PS_MIN_M
 static void fill_init(pb_writer_t *w)      { rpc_put_wifi_init(w); }
 static void fill_sta(pb_writer_t *w)       { rpc_put_sta_config(w, "Home Network", "secret123"); }
 static void fill_sta_open(pb_writer_t *w)  { rpc_put_sta_config(w, "Cafe", ""); }
+static void fill_get_mac_legacy(pb_writer_t *w) { pb_put_uint(w, 1, RPC_WIFI_IF_STA); }
 static void fill_get_mac(pb_writer_t *w)
 {
     pb_put_bool(w, 1, false);
@@ -275,6 +276,7 @@ DMOD_TEST_STEP(rpc_requests_match_protobuf)
     EXPECT_REQUEST(fx_req_set_ps_none,     RPC_REQ_WIFI_SET_PS,             10, fill_ps_none);
     EXPECT_REQUEST(fx_req_set_ps_min,      RPC_REQ_WIFI_SET_PS,             11, fill_ps_min);
     EXPECT_REQUEST(fx_req_wifi_stop,       RPC_REQ_WIFI_STOP,               12, NULL);
+    EXPECT_REQUEST(fx_req_get_mac_legacy,  RPC_REQ_GET_MAC_ADDRESS,         13, fill_get_mac_legacy);
 }
 
 DMOD_TEST_STEP(rpc_reads_responses)
@@ -289,6 +291,13 @@ DMOD_TEST_STEP(rpc_reads_responses)
     DMOD_TEST_EXPECT_EQ(m.uid, 1);
     DMOD_TEST_EXPECT_EQ(rpc_resp_code(&m), 0);
     DMOD_TEST_EXPECT_TRUE(rpc_read_mac(&m, mac));
+    DMOD_TEST_EXPECT_EQ(memcmp(mac, expected_mac, sizeof(mac)), 0);
+
+    /* The firmware that has only Req_GetMACAddress: the MAC is field 1 of its response */
+    memset(mac, 0, sizeof(mac));
+    DMOD_TEST_EXPECT_TRUE(rpc_decode(fx_resp_get_mac_legacy, sizeof(fx_resp_get_mac_legacy), &m));
+    DMOD_TEST_EXPECT_EQ(m.msg_id, RPC_REQ_GET_MAC_ADDRESS + RPC_RESP_OFFSET);
+    DMOD_TEST_EXPECT_TRUE(rpc_read_mac_field(&m, 1, mac));
     DMOD_TEST_EXPECT_EQ(memcmp(mac, expected_mac, sizeof(mac)), 0);
 
     DMOD_TEST_EXPECT_TRUE(rpc_decode(fx_resp_wifi_init_error, sizeof(fx_resp_wifi_init_error), &m));
