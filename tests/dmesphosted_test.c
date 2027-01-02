@@ -129,6 +129,41 @@ DMOD_TEST_STEP(frame_payload_in_place)
     DMOD_TEST_EXPECT_EQ(d.payload[63], 0x40 + 63);
 }
 
+/* An SDIO co-processor streams its frames one after another: a read can end inside one, even inside its header */
+DMOD_TEST_STEP(frame_stream_split_by_reads)
+{
+    static uint8_t stream[3 * 1536];
+    static const uint8_t payload[1000] = { 0x5A };
+    frame_t f = { 0 };
+    f.if_type = FRAME_IF_STA;
+    f.payload = payload;
+    f.len     = 100;
+    size_t first = frame_encode(g_buf, &f, false);
+    memcpy(stream, g_buf, first);
+    f.len = sizeof(payload);
+    size_t second = frame_encode(g_buf, &f, false);
+    memcpy(stream + first, g_buf, second);
+    memset(stream + first + second, 0, 64);             /* the padding after the last one */
+
+    size_t size = 0;
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream, first + second, 1536, &size), FRAME_STREAM_FRAME);
+    DMOD_TEST_EXPECT_EQ(size, first);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second, 1536, &size), FRAME_STREAM_FRAME);
+    DMOD_TEST_EXPECT_EQ(size, second);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first + second, 64, 1536, &size), FRAME_STREAM_PADDING);
+
+    /* Cut in its payload, in its header: the rest comes with the next read */
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second - 1, 1536, &size), FRAME_STREAM_PARTIAL);
+    DMOD_TEST_EXPECT_EQ(size, 0);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, 5, 1536, &size), FRAME_STREAM_PARTIAL);
+
+    /* Longer than a buffer of the co-processor, an offset inside the header: not frames */
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second, 512, &size), FRAME_STREAM_BAD);
+    memcpy(g_buf, stream, FRAME_HEADER_SIZE);
+    g_buf[4] = 4;
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(g_buf, FRAME_HEADER_SIZE + 100, 1536, &size), FRAME_STREAM_BAD);
+}
+
 /* ---- protobuf ---- */
 
 DMOD_TEST_STEP(pb_writes_varints)

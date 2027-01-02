@@ -126,6 +126,7 @@ static int bring_up(dmdrvi_context_t context)
         return ret;
     }
     context->sdio_rx_count = 0;
+    context->sdio_rx_kept  = 0;
     context->sdio_tx_count = 0;
     context->sdio_credits  = 0;
     bus_restart_begin(context);
@@ -136,33 +137,29 @@ static int bring_up(dmdrvi_context_t context)
     return ret;
 }
 
-/* The frames of one streamed read, one after another; false when the stream cannot be decoded (the rest is dropped) */
-static bool take_frames(dmdrvi_context_t context, bus_state_t state, const uint8_t *data, uint32_t length, uint32_t *retry_ms)
+/* The complete frames at the start of the stream's bytes, one after another: the bytes they take in *used (the start of a frame cut by
+ * the end of the read stays for the next one); false when the stream cannot be decoded */
+static bool take_frames(dmdrvi_context_t context, bus_state_t state, const uint8_t *data, uint32_t length, uint32_t *used,
+                        uint32_t *retry_ms)
 {
     uint32_t at = 0;
-    bool ok = true;
-    while (ok && at + FRAME_HEADER_SIZE <= length && *retry_ms == 0)
+    frame_stream_t found = FRAME_STREAM_FRAME;
+    while (found == FRAME_STREAM_FRAME && at < length && *retry_ms == 0)
     {
-        const uint8_t *h = data + at;
-        uint16_t len    = (uint16_t)(h[2] | (h[3] << 8));
-        uint16_t offset = (uint16_t)(h[4] | (h[5] << 8));
-        if (len == 0 && offset == 0)
-            break;                                      /* the padding after its last frame */
-        uint32_t size = (uint32_t)offset + len;
-        if (offset < FRAME_HEADER_SIZE || size > length - at || size > SDIO_BUFFER_SIZE)
-        {
-            bus_count(context, &context->info.bad_frames);
-            ok = false;
-        }
-        else
+        size_t size = 0;
+        found = frame_stream_next(data + at, length - at, SDIO_BUFFER_SIZE, &size);
+        if (found == FRAME_STREAM_FRAME)
         {
             frame_t f;
-            frame_result_t r = frame_decode(h, size, context->checksum, &f);
+            frame_result_t r = frame_decode(data + at, size, context->checksum, &f);
             (void)bus_handle_frame(context, state, r, &f, retry_ms);
-            at += size;
+            at += (uint32_t)size;
         }
     }
-    return ok;
+    if (found == FRAME_STREAM_BAD)
+        bus_count(context, &context->info.bad_frames);
+    *used = (found == FRAME_STREAM_PARTIAL) ? at : length;
+    return found != FRAME_STREAM_BAD;
 }
 
 /* What the co-processor has for the host: its interrupts, then the bytes it has sent since the last read */
@@ -187,15 +184,28 @@ static int receive(dmdrvi_context_t context, bus_state_t state, uint32_t *retry_
     uint32_t pending = ((total & RX_LENGTH_MASK) + RX_BYTE_MAX - context->sdio_rx_count) % RX_BYTE_MAX;
     while (ret == 0 && pending != 0u)
     {
-        uint32_t n = (pending < SDIO_RX_BUFFER_SIZE) ? pending : SDIO_RX_BUFFER_SIZE;
-        ret = card_read(context, CMD53_END_ADDRESS - pending, context->sdio_rx_buf, n);
+        /* After the start of a frame kept from the last read (shorter than one frame: there is always room) */
+        uint32_t kept = context->sdio_rx_kept;
+        uint32_t room = SDIO_RX_BUFFER_SIZE - kept;
+        uint32_t n = (pending < room) ? pending : room;
+        ret = card_read(context, CMD53_END_ADDRESS - pending, context->sdio_rx_buf + kept, n);
         context->sdio_rx_count = (context->sdio_rx_count + n) % RX_BYTE_MAX;
         pending -= n;
+        context->sdio_rx_kept = 0;
         if (ret == 0)
         {
             context->last_transfer_at = dmosi_get_tick_count();
-            if (!take_frames(context, state, context->sdio_rx_buf, n, retry_ms))
+            uint32_t length = kept + n;
+            uint32_t used = 0;
+            if (!take_frames(context, state, context->sdio_rx_buf, length, &used, retry_ms))
+            {
                 DMOD_LOG_WARN("%s: a stream from the co-processor that does not decode - dropped\n", context->iface_name);
+            }
+            else if (used < length && *retry_ms == 0)
+            {
+                memmove(context->sdio_rx_buf, context->sdio_rx_buf + used, length - used);
+                context->sdio_rx_kept = length - used;
+            }
         }
     }
     return ret;

@@ -157,6 +157,7 @@ struct dmdrvi_context
     uint32_t                sdio_tx_count;      /* Its buffers used by the host (mod SDIO_TX_BUFFER_MAX) */
     uint32_t                sdio_credits;       /* Its free buffers, as last read and since used */
     uint8_t                *sdio_rx_buf;        /* SDIO_RX_BUFFER_SIZE: what it streams, frame after frame */
+    uint32_t                sdio_rx_kept;       /* The start of a frame the last read ended in, at sdio_rx_buf's start */
     bool                    sdio_power_cycle;   /* The next bring-up restarts the card (dmsdio_ioctl_cmd_card_reset) */
 
     slotq_t                 tx_control;         /* PRIV and SERIAL frames */
