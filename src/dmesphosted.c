@@ -36,6 +36,7 @@ static const char *friend_role(int friend)
         case FRIEND_HANDSHAKE:  return FRIEND_ROLE_HANDSHAKE;
         case FRIEND_DATA_READY: return FRIEND_ROLE_DATA_READY;
         case FRIEND_RESET:      return FRIEND_ROLE_RESET;
+        case FRIEND_SDIO:       return FRIEND_ROLE_SDIO;
         default:                return "";
     }
 }
@@ -112,6 +113,23 @@ static bool copy_string(char *out, size_t size, const char *value)
  */
 static int read_config(dmdrvi_context_t context, dmini_context_t ini)
 {
+    const char *bus = dmini_get_string(ini, NULL, "bus", "spi");
+    if (strcmp(bus, "spi") == 0)
+    {
+        context->transport   = TRANSPORT_SPI;
+        context->max_payload = FRAME_MAX_PAYLOAD;
+    }
+    else if (strcmp(bus, "sdio") == 0)
+    {
+        context->transport   = TRANSPORT_SDIO;
+        context->max_payload = SDIO_MAX_PAYLOAD;
+    }
+    else
+    {
+        DMOD_LOG_ERROR("Invalid bus '%s' (expected spi or sdio)\n", bus);
+        return -EINVAL;
+    }
+
     const char *name = dmini_get_string(ini, NULL, "interface", DEFAULT_IFACE_NAME);
     int poll_ms  = dmini_get_int(ini, NULL, "poll_interval_ms", DEFAULT_POLL_MS);
     int tx_power = dmini_get_int(ini, NULL, "tx_power", 0);
@@ -242,6 +260,7 @@ static void destroy_context(dmdrvi_context_t context)
     spi_buffer_free(context->tx_buf);
     spi_buffer_free(context->rx_buf);
     Dmod_Free(context->serial_buf);
+    Dmod_Free(context->sdio_rx_buf);
     Dmod_Free(context->rpc_buf);
     Dmod_Free(context->rpc_out);
     Dmod_Free(context->node_path);
@@ -277,6 +296,8 @@ static int start(dmdrvi_context_t context)
     context->tx_buf       = spi_buffer_alloc(context);
     context->rx_buf       = spi_buffer_alloc(context);
     context->serial_buf   = Dmod_Malloc(RPC_MAX_MESSAGE);
+    /* dmsdio bounces what its host cannot move from here itself: any memory does */
+    context->sdio_rx_buf  = (context->transport == TRANSPORT_SDIO) ? Dmod_Malloc(SDIO_RX_BUFFER_SIZE) : NULL;
     context->rpc_buf      = Dmod_Malloc(RPC_MAX_MESSAGE);
     context->rpc_out      = Dmod_Malloc(RPC_MAX_MESSAGE);
     if (context->lock == NULL || context->rpc_lock == NULL || context->scan_lock == NULL ||
@@ -284,6 +305,7 @@ static int start(dmdrvi_context_t context)
         context->bus_wake == NULL || context->control_wake == NULL || context->rpc_done == NULL ||
         context->scan_done == NULL || context->tx_buf == NULL || context->rx_buf == NULL ||
         context->serial_buf == NULL || context->rpc_buf == NULL || context->rpc_out == NULL ||
+        (context->transport == TRANSPORT_SDIO && context->sdio_rx_buf == NULL) ||
         slotq_init(&context->tx_control, TX_CONTROL_SLOTS) != 0 ||
         slotq_init(&context->tx_data, TX_DATA_SLOTS) != 0 ||
         slotq_init(&context->rx_data, RX_DATA_SLOTS) != 0)
@@ -479,6 +501,9 @@ dmod_dmdrvi_dif_api_declaration(2.0, dmesphosted, void, _friend_changed,
     {
         if (strcmp(info->friend_role, friend_role(i)) != 0)
             continue;
+        /* dmsdio reports two nodes in the role: its host node and the card's (a minor number) - the card's is the one */
+        if (i == FRIEND_SDIO && (info->dev_num == NULL || (info->dev_num->flags & DMDRVI_NUM_MINOR) == 0))
+            return;
 
         dmosi_mutex_lock(context->lock);
         Dmod_Free(context->friend_path[i]);

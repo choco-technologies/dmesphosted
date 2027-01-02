@@ -96,3 +96,21 @@ frame_result_t frame_decode(const uint8_t *buf, size_t size, bool checksum, fram
     frame->len     = len;
     return FRAME_OK;
 }
+
+frame_stream_t frame_stream_next(const uint8_t *data, size_t length, size_t max_size, size_t *size)
+{
+    *size = 0;
+    if (length < FRAME_HEADER_SIZE)
+        return FRAME_STREAM_PARTIAL;
+    uint16_t len    = get_le16(data + OFFSET_LEN);
+    uint16_t offset = get_le16(data + OFFSET_OFFSET);
+    if (len == 0 && offset == 0)
+        return FRAME_STREAM_PADDING;
+    size_t total = (size_t)offset + len;
+    if (offset < FRAME_HEADER_SIZE || total > max_size)
+        return FRAME_STREAM_BAD;
+    if (total > length)
+        return FRAME_STREAM_PARTIAL;
+    *size = total;
+    return FRAME_STREAM_FRAME;
+}

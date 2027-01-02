@@ -129,6 +129,41 @@ DMOD_TEST_STEP(frame_payload_in_place)
     DMOD_TEST_EXPECT_EQ(d.payload[63], 0x40 + 63);
 }
 
+/* An SDIO co-processor streams its frames one after another: a read can end inside one, even inside its header */
+DMOD_TEST_STEP(frame_stream_split_by_reads)
+{
+    static uint8_t stream[3 * 1536];
+    static const uint8_t payload[1000] = { 0x5A };
+    frame_t f = { 0 };
+    f.if_type = FRAME_IF_STA;
+    f.payload = payload;
+    f.len     = 100;
+    size_t first = frame_encode(g_buf, &f, false);
+    memcpy(stream, g_buf, first);
+    f.len = sizeof(payload);
+    size_t second = frame_encode(g_buf, &f, false);
+    memcpy(stream + first, g_buf, second);
+    memset(stream + first + second, 0, 64);             /* the padding after the last one */
+
+    size_t size = 0;
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream, first + second, 1536, &size), FRAME_STREAM_FRAME);
+    DMOD_TEST_EXPECT_EQ(size, first);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second, 1536, &size), FRAME_STREAM_FRAME);
+    DMOD_TEST_EXPECT_EQ(size, second);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first + second, 64, 1536, &size), FRAME_STREAM_PADDING);
+
+    /* Cut in its payload, in its header: the rest comes with the next read */
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second - 1, 1536, &size), FRAME_STREAM_PARTIAL);
+    DMOD_TEST_EXPECT_EQ(size, 0);
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, 5, 1536, &size), FRAME_STREAM_PARTIAL);
+
+    /* Longer than a buffer of the co-processor, an offset inside the header: not frames */
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(stream + first, second, 512, &size), FRAME_STREAM_BAD);
+    memcpy(g_buf, stream, FRAME_HEADER_SIZE);
+    g_buf[4] = 4;
+    DMOD_TEST_EXPECT_EQ(frame_stream_next(g_buf, FRAME_HEADER_SIZE + 100, 1536, &size), FRAME_STREAM_BAD);
+}
+
 /* ---- protobuf ---- */
 
 DMOD_TEST_STEP(pb_writes_varints)
@@ -248,6 +283,7 @@ static void fill_ps_min(pb_writer_t *w)    { pb_put_uint(w, 1, RPC_WIFI_PS_MIN_M
 static void fill_init(pb_writer_t *w)      { rpc_put_wifi_init(w); }
 static void fill_sta(pb_writer_t *w)       { rpc_put_sta_config(w, "Home Network", "secret123"); }
 static void fill_sta_open(pb_writer_t *w)  { rpc_put_sta_config(w, "Cafe", ""); }
+static void fill_get_mac_legacy(pb_writer_t *w) { pb_put_uint(w, 1, RPC_WIFI_IF_STA); }
 static void fill_get_mac(pb_writer_t *w)
 {
     pb_put_bool(w, 1, false);
@@ -275,6 +311,7 @@ DMOD_TEST_STEP(rpc_requests_match_protobuf)
     EXPECT_REQUEST(fx_req_set_ps_none,     RPC_REQ_WIFI_SET_PS,             10, fill_ps_none);
     EXPECT_REQUEST(fx_req_set_ps_min,      RPC_REQ_WIFI_SET_PS,             11, fill_ps_min);
     EXPECT_REQUEST(fx_req_wifi_stop,       RPC_REQ_WIFI_STOP,               12, NULL);
+    EXPECT_REQUEST(fx_req_get_mac_legacy,  RPC_REQ_GET_MAC_ADDRESS,         13, fill_get_mac_legacy);
 }
 
 DMOD_TEST_STEP(rpc_reads_responses)
@@ -289,6 +326,13 @@ DMOD_TEST_STEP(rpc_reads_responses)
     DMOD_TEST_EXPECT_EQ(m.uid, 1);
     DMOD_TEST_EXPECT_EQ(rpc_resp_code(&m), 0);
     DMOD_TEST_EXPECT_TRUE(rpc_read_mac(&m, mac));
+    DMOD_TEST_EXPECT_EQ(memcmp(mac, expected_mac, sizeof(mac)), 0);
+
+    /* The firmware that has only Req_GetMACAddress: the MAC is field 1 of its response */
+    memset(mac, 0, sizeof(mac));
+    DMOD_TEST_EXPECT_TRUE(rpc_decode(fx_resp_get_mac_legacy, sizeof(fx_resp_get_mac_legacy), &m));
+    DMOD_TEST_EXPECT_EQ(m.msg_id, RPC_REQ_GET_MAC_ADDRESS + RPC_RESP_OFFSET);
+    DMOD_TEST_EXPECT_TRUE(rpc_read_mac_field(&m, 1, mac));
     DMOD_TEST_EXPECT_EQ(memcmp(mac, expected_mac, sizeof(mac)), 0);
 
     DMOD_TEST_EXPECT_TRUE(rpc_decode(fx_resp_wifi_init_error, sizeof(fx_resp_wifi_init_error), &m));

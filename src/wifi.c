@@ -52,6 +52,12 @@ static int read_mac(const rpc_message_t *resp, void *arg)
     return rpc_read_mac(resp, arg) ? 0 : -EIO;
 }
 
+/* Rpc_Resp_GetMacAddress { mac = 1; resp = 2 } */
+static int read_mac_legacy(const rpc_message_t *resp, void *arg)
+{
+    return rpc_read_mac_field(resp, 1, arg) ? 0 : -EIO;
+}
+
 static int read_number(const rpc_message_t *resp, void *arg)
 {
     *(int32_t *)arg = rpc_payload_int(resp, 2);
@@ -163,14 +169,6 @@ void wifi_event(dmdrvi_context_t context, const rpc_message_t *event)
 
 static int start_wifi(dmdrvi_context_t context)
 {
-    uint8_t mac[DMDRVI_WIFI_MAC_LEN] = { 0 };
-    if (rpc_call(context, RPC_REQ_IFACE_MAC_ADDR_SET_GET, build_get_mac, NULL, read_mac, mac, RPC_TIMEOUT_MS) == 0)
-    {
-        dmosi_mutex_lock(context->lock);
-        memcpy(context->info.mac, mac, sizeof(mac));
-        dmosi_mutex_unlock(context->lock);
-    }
-
     /* -EIO: its Wi-Fi was initialized already (it may start it itself) */
     int ret = rpc_call(context, RPC_REQ_WIFI_INIT, build_wifi_init, NULL, NULL, NULL, WIFI_START_TIMEOUT_MS);
     if (ret != 0 && ret != -EIO)
@@ -182,6 +180,25 @@ static int start_wifi(dmdrvi_context_t context)
         ret = rpc_call(context, RPC_REQ_WIFI_START, NULL, NULL, NULL, NULL, WIFI_START_TIMEOUT_MS);
     if (ret != 0)
         return ret;
+
+    /* Its station's MAC, once its Wi-Fi runs (esp_wifi_get_mac() needs it): Req_IfaceMacAddrSetGet, or Req_GetMACAddress of the
+     * firmware that does not know that one (it does not answer it at all - asked once, then not again) */
+    uint8_t mac[DMDRVI_WIFI_MAC_LEN] = { 0 };
+    uint32_t sta = RPC_WIFI_IF_STA;           /* Req_GetMACAddress's "mode" goes to esp_wifi_get_mac() as the interface */
+    int got = -ENOTSUP;
+    if (!context->legacy_mac_rpc)
+    {
+        got = rpc_call(context, RPC_REQ_IFACE_MAC_ADDR_SET_GET, build_get_mac, NULL, read_mac, mac, RPC_TIMEOUT_MS);
+        context->legacy_mac_rpc = (got == -ETIMEDOUT);
+    }
+    if (context->legacy_mac_rpc)
+        got = rpc_call(context, RPC_REQ_GET_MAC_ADDRESS, build_field1, &sta, read_mac_legacy, mac, RPC_TIMEOUT_MS);
+    if (got == 0)
+    {
+        dmosi_mutex_lock(context->lock);
+        memcpy(context->info.mac, mac, sizeof(mac));
+        dmosi_mutex_unlock(context->lock);
+    }
 
     uint32_t ps = context->power_save;
     if (rpc_call(context, RPC_REQ_WIFI_SET_PS, build_field1, &ps, NULL, NULL, RPC_TIMEOUT_MS) != 0)

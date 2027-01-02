@@ -63,6 +63,11 @@ void rpc_put_sta_config(pb_writer_t *w, const char *ssid, const char *password)
     pb_begin(w, 2);
     pb_put_bytes(w, 1, ssid, strlen(ssid));
     pb_put_bytes(w, 2, password, strlen(password));
+    /* threshold (wifi_scan_threshold) always there, empty - ESP-IDF's defaults: the co-processor firmware of ESP-Hosted before the
+     * SDIO throttling (e.g. the one of the Waveshare ESP32-P4 boards' C6) reads it without looking whether it came, and hangs on a
+     * request without it. Espressif's host always sends it too. */
+    pb_begin(w, 9);
+    pb_end(w);
     pb_begin(w, 10);
     pb_put_bool(w, 1, true);
     pb_end(w);
@@ -190,14 +195,20 @@ int32_t rpc_resp_code(const rpc_message_t *msg)
     return rpc_payload_int(msg, 1);
 }
 
-bool rpc_read_mac(const rpc_message_t *msg, uint8_t mac[DMDRVI_WIFI_MAC_LEN])
+bool rpc_read_mac_field(const rpc_message_t *msg, uint32_t field, uint8_t mac[DMDRVI_WIFI_MAC_LEN])
 {
     pb_field_t f;
-    if (msg->payload == NULL || !find_field(msg->payload, msg->payload_len, 4, &f) ||
+    if (msg->payload == NULL || !find_field(msg->payload, msg->payload_len, field, &f) ||
         f.wire != PB_WIRE_LEN || f.len != DMDRVI_WIFI_MAC_LEN)
         return false;
     memcpy(mac, f.data, DMDRVI_WIFI_MAC_LEN);
     return true;
+}
+
+/* Rpc_Resp_IfaceMacAddrSetGet { resp = 1; set = 2; type = 3; mac = 4 } */
+bool rpc_read_mac(const rpc_message_t *msg, uint8_t mac[DMDRVI_WIFI_MAC_LEN])
+{
+    return rpc_read_mac_field(msg, 4, mac);
 }
 
 static void copy_ssid(char out[DMDRVI_WIFI_SSID_MAX + 1], const pb_field_t *f)

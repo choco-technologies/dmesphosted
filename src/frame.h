@@ -82,4 +82,20 @@ size_t frame_encode(uint8_t *buf, const frame_t *frame, bool checksum);
  */
 frame_result_t frame_decode(const uint8_t *buf, size_t size, bool checksum, frame_t *frame);
 
+/* What frame_stream_next() found */
+typedef enum
+{
+    FRAME_STREAM_FRAME,         /* a whole frame: *size bytes */
+    FRAME_STREAM_PARTIAL,       /* the start of a frame: its rest comes later */
+    FRAME_STREAM_PADDING,       /* zeros after the last frame: the rest of the bytes is nothing */
+    FRAME_STREAM_BAD,           /* not a frame: the stream cannot be decoded */
+} frame_stream_t;
+
+/**
+ * The next frame of a stream of frames sent one after another (SDIO), in the
+ * @p length bytes of @p data: its size, at most @p max_size. A frame cut by
+ * the end of the bytes is FRAME_STREAM_PARTIAL - even its header.
+ */
+frame_stream_t frame_stream_next(const uint8_t *data, size_t length, size_t max_size, size_t *size);
+
 #endif /* DMESPHOSTED_FRAME_H */

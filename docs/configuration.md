@@ -6,6 +6,7 @@ A `dmesphosted` device is a section of a dmdevfs `.ini` with
 
 | Key | Default | |
 |-----|---------|---|
+| `bus` | `spi` | How the co-processor is reached: `spi` (dmspi and its pins) or `sdio` (an SDIO card of dmsdio) |
 | `interface` | `wlan0` | dmnetif's name of the interface |
 | `friends_group` | - | The group of its bus and pins (below) |
 | `handshake_interrupt` | - | The dmhaman name the Handshake pin's dmgpio `interrupt_handler` has. Without it: polled |
@@ -28,4 +29,14 @@ their nodes):
 | `data_ready` | A dmgpio input, rising-edge interrupt | without it the bus is polled |
 | `reset` | A dmgpio output (open drain): the co-processor's reset (LOW ≥ 2 ms restarts it) | without it the co-processor must start after the host |
 
-A complete board configuration: [`configs/board/stm32f746g-disco/wifi.ini`](../configs/board/stm32f746g-disco/wifi.ini).
+With `bus=sdio` the only friend is the card:
+
+| `friend_role` | What | |
+|---|---|---|
+| `sdio` | dmsdio with `card=io`: its card node (dmsdio reports its host node in the role too - the one with a minor number is taken) | needed |
+
+The co-processor's reset is dmsdio's then (its `card_power` friend: every identification power-cycles the card); the driver restarts the
+co-processor with `dmsdio_ioctl_cmd_card_reset`.
+
+Complete board configurations: [`configs/board/stm32f746g-disco/wifi.ini`](../configs/board/stm32f746g-disco/wifi.ini) (SPI),
+[`configs/board/esp32p4-lcd8/wifi.ini`](../configs/board/esp32p4-lcd8/wifi.ini) (SDIO, with dmsdio's `board/esp32p4-lcd8/c6.ini`).

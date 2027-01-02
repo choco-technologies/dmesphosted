@@ -25,6 +25,7 @@
 #define RPC_RESP_OFFSET                 0x100u
 
 /* Requests (RpcId) */
+#define RPC_REQ_GET_MAC_ADDRESS         0x101u  /* esp_wifi_get_mac(): older co-processor firmware has only this one */
 #define RPC_REQ_SET_WIFI_MODE           0x104u
 #define RPC_REQ_WIFI_SET_PS             0x10Eu
 #define RPC_REQ_WIFI_SET_MAX_TX_POWER   0x113u
@@ -108,6 +109,8 @@ int32_t rpc_payload_int(const rpc_message_t *msg, uint32_t field);
 
 /* Rpc_Resp_IfaceMacAddrSetGet's mac */
 bool rpc_read_mac(const rpc_message_t *msg, uint8_t mac[DMDRVI_WIFI_MAC_LEN]);
+/* The MAC address in a bytes field of a response's payload (Rpc_Resp_GetMacAddress: field 1) */
+bool rpc_read_mac_field(const rpc_message_t *msg, uint32_t field, uint8_t mac[DMDRVI_WIFI_MAC_LEN]);
 
 /* Rpc_Event_StaConnected: the network and its access point */
 bool rpc_read_sta_connected(const rpc_message_t *msg, dmdrvi_wifi_status_t *status);

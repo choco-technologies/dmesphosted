@@ -54,6 +54,8 @@ def main():
     # ---- Requests: what the driver writes ----
     rpc("fx_req_get_mac", "IfaceMacAddrSetGet { set = false, type = STA }",
         Req, ids.Value("Req_IfaceMacAddrSetGet"), 1, "req_iface_mac_addr_set_get")
+    rpc("fx_req_get_mac_legacy", "GetMACAddress { mode = 0 (the station's interface) }",
+        Req, ids.Value("Req_GetMACAddress"), 13, "req_get_mac_address", lambda r: setattr(r, "mode", 0))
 
     def init_cfg(r):
         c = r.cfg
@@ -74,12 +76,14 @@ def main():
         r.iface = 0
         r.cfg.sta.ssid = b"Home Network"
         r.cfg.sta.password = b"secret123"
+        r.cfg.sta.threshold.SetInParent()           # present and empty: the firmware before v2 reads it unconditionally
         r.cfg.sta.pmf_cfg.capable = True
     rpc("fx_req_set_config", "WifiSetConfig { STA, \"Home Network\" / \"secret123\", PMF capable }",
         Req, ids.Value("Req_WifiSetConfig"), 5, "req_wifi_set_config", sta)
 
     def sta_open(r):
         r.cfg.sta.ssid = b"Cafe"
+        r.cfg.sta.threshold.SetInParent()
         r.cfg.sta.pmf_cfg.capable = True
     rpc("fx_req_set_config_open", "WifiSetConfig { STA, \"Cafe\", open }",
         Req, ids.Value("Req_WifiSetConfig"), 6, "req_wifi_set_config", sta_open)
@@ -104,6 +108,8 @@ def main():
         r.resp, r.set, r.type, r.mac = 0, False, 0, MAC
     rpc("fx_resp_get_mac", "Resp IfaceMacAddrSetGet { mac = 9c:cc:01:a8:1e:68 }",
         Resp, ids.Value("Resp_IfaceMacAddrSetGet"), 1, "resp_iface_mac_addr_set_get", mac)
+    rpc("fx_resp_get_mac_legacy", "Resp GetMACAddress { mac = 9c:cc:01:a8:1e:68 }",
+        Resp, ids.Value("Resp_GetMACAddress"), 13, "resp_get_mac_address", lambda r: setattr(r, "mac", MAC))
     rpc("fx_resp_wifi_init_error", "Resp WifiInit { resp = 0x3001 (ESP_ERR_WIFI_NOT_INIT) }",
         Resp, ids.Value("Resp_WifiInit"), 2, "resp_wifi_init", lambda r: setattr(r, "resp", 0x3001))
     rpc("fx_resp_ap_num", "Resp WifiScanGetApNum { number = 3 }",
